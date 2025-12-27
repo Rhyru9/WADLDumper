@@ -132,15 +132,19 @@ dmypy.json
 
 # Project specific
 *.wadl
-*.xml
 results/
 logs/
 output/
 reports/
 scan_results/
-*.txt
-*.csv
-*.json
+
+# Generated output files (keep format examples)
+report_*.json
+report_*.txt
+report_*.csv
+report_*.md
+scan_*.json
+scan_*.txt
 
 # Temporary files
 temp/
