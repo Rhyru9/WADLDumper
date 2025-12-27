@@ -1,6 +1,6 @@
 import requests
 import xml.etree.ElementTree as ET
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 from utils.display import Display
 
 # Disable SSL warnings
@@ -51,6 +51,57 @@ class WADLParser:
                 Display.error(f"Error fetching WADL: {str(e)}")
                 raise
     
+    def _is_internal_url(self, url):
+        """Check if URL is internal/localhost"""
+        internal_indicators = [
+            '127.0.0.1',
+            'localhost',
+            '0.0.0.0',
+            '::1',
+        ]
+        
+        # Also check private IP ranges
+        try:
+            parsed = urlparse(url)
+            hostname = parsed.hostname or parsed.netloc
+            
+            if any(indicator in hostname for indicator in internal_indicators):
+                return True
+            
+            # Check for private IP ranges
+            if hostname.startswith('10.'):
+                return True
+            if hostname.startswith('172.'):
+                parts = hostname.split('.')
+                if len(parts) >= 2 and 16 <= int(parts[1]) <= 31:
+                    return True
+            if hostname.startswith('192.168.'):
+                return True
+                
+        except:
+            pass
+        
+        return False
+    
+    def _get_smart_base_url(self, wadl_base_url):
+        """Get smart base URL - use WADL target domain if base is internal"""
+        if not wadl_base_url:
+            # No base URL in WADL, use target domain
+            parsed = urlparse(self.target)
+            return f"{parsed.scheme}://{parsed.netloc}"
+        
+        if self._is_internal_url(wadl_base_url):
+            Display.warning(f"WADL base URL is internal: {wadl_base_url}")
+            
+            # Extract target domain
+            parsed_target = urlparse(self.target)
+            target_base = f"{parsed_target.scheme}://{parsed_target.netloc}"
+            
+            Display.info(f"Using target domain as base: {target_base}")
+            return target_base
+        
+        return wadl_base_url
+    
     def parse(self, debug=False):
         """Parse WADL XML and extract paths"""
         content = self.fetch()
@@ -74,18 +125,24 @@ class WADLParser:
             namespaces['wadl'] = ns
         
         # Find base URL
+        wadl_base_url = ''
         resources = root.find('.//wadl:resources', namespaces)
         if resources is not None and 'base' in resources.attrib:
-            self.base_url = resources.get('base')
+            wadl_base_url = resources.get('base')
             
             # FIX: Preserve HTTPS if WADL was fetched via HTTPS
-            if self.target.startswith('https://') and self.base_url.startswith('http://'):
-                self.base_url = self.base_url.replace('http://', 'https://')
+            if self.target.startswith('https://') and wadl_base_url.startswith('http://'):
+                wadl_base_url = wadl_base_url.replace('http://', 'https://')
                 if debug:
-                    Display.debug(f"Converted base URL to HTTPS: {self.base_url}")
+                    Display.debug(f"Converted base URL to HTTPS: {wadl_base_url}")
+        
+        # Use smart base URL detection
+        self.base_url = self._get_smart_base_url(wadl_base_url)
         
         if debug:
-            Display.debug(f"Base URL: {self.base_url}")
+            if wadl_base_url != self.base_url:
+                Display.debug(f"Original WADL base: {wadl_base_url}")
+            Display.debug(f"Using base URL: {self.base_url}")
             Display.debug(f"Namespace: {namespaces['wadl']}")
         
         # Extract paths

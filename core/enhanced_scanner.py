@@ -58,6 +58,21 @@ class EnhancedSecurityScanner:
             '..%2F..%2F..%2Fetc%2Fpasswd',
         ]
     
+    def _is_internal_url(self, url):
+        """Check if URL is internal/localhost"""
+        internal_indicators = [
+            '127.0.0.1',
+            'localhost',
+            '0.0.0.0',
+            '::1',
+            '10.',
+            '172.16.',
+            '192.168.'
+        ]
+        
+        url_lower = url.lower()
+        return any(indicator in url_lower for indicator in internal_indicators)
+    
     def run(self):
         """Run enhanced security scan"""
         Display.section("Starting Enhanced Security Scan")
@@ -104,6 +119,12 @@ class EnhancedSecurityScanner:
     
     def _test_with_parameters(self, endpoint, base_url):
         """Test endpoint with parameters generated from WADL"""
+        # Skip if base URL is localhost/internal
+        if self._is_internal_url(base_url):
+            if self.config.get('verbose', False):
+                Display.warning("  Skipping request - internal/localhost URL detected")
+            return
+        
         url, headers, body = self.client.build_request_data(
             endpoint['method'],
             base_url,
@@ -125,6 +146,12 @@ class EnhancedSecurityScanner:
     
     def _test_xxe(self, endpoint, base_url):
         """Test XXE vulnerability - CRITICAL for WADL APIs"""
+        # Skip if base URL is localhost/internal
+        if self._is_internal_url(base_url):
+            if self.config.get('verbose', False):
+                Display.warning("  Skipping XXE - internal/localhost URL")
+            return
+        
         if self.config.get('verbose', False):
             Display.info("  Testing XXE (XML External Entity)...")
         else:
@@ -201,6 +228,12 @@ class EnhancedSecurityScanner:
         if '{' not in endpoint['path']:
             return
         
+        # Skip if base URL is localhost/internal
+        if self._is_internal_url(base_url):
+            if self.config.get('verbose', False):
+                Display.warning("  Skipping Path Traversal - internal/localhost URL")
+            return
+        
         if self.config.get('verbose', False):
             Display.info("  Testing Path Traversal (template parameters)...")
         else:
@@ -214,13 +247,29 @@ class EnhancedSecurityScanner:
             test_url = base_url
             
             # Replace template parameters with traversal payload
+            # First, try to replace specific parameters from WADL
+            replaced = False
             for param in endpoint.get('params', []):
                 if param.get('style') == 'template':
-                    test_url = test_url.replace(f"{{{param['name']}}}", payload)
+                    placeholder = f"{{{param['name']}}}"
+                    if placeholder in test_url:
+                        test_url = test_url.replace(placeholder, payload)
+                        replaced = True
             
-            # If no template params found, try replacing any {...}
-            if '{' in test_url:
-                test_url = re.sub(r'\{[^}]+\}', payload, test_url)
+            # If no specific template params found, replace ALL {...} patterns
+            # FIX: Don't use re.sub with payload that contains backslashes
+            # Instead, find and replace manually
+            if not replaced and '{' in test_url:
+                # Find all {param} patterns
+                while True:
+                    start = test_url.find('{')
+                    if start == -1:
+                        break
+                    end = test_url.find('}', start)
+                    if end == -1:
+                        break
+                    # Replace this {param} with payload
+                    test_url = test_url[:start] + payload + test_url[end+1:]
             
             result = self.client.request(endpoint['method'], test_url)
             
@@ -247,6 +296,12 @@ class EnhancedSecurityScanner:
                      if 'id' in p['name'].lower() or p['name'].lower() in ['user', 'account', 'object']]
         
         if not id_params:
+            return
+        
+        # Skip if base URL is localhost/internal
+        if self._is_internal_url(base_url):
+            if self.config.get('verbose', False):
+                Display.warning("  Skipping IDOR - internal/localhost URL")
             return
         
         if self.config.get('verbose', False):
